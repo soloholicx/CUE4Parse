@@ -45,6 +45,19 @@
     <BuildInParallel>false</BuildInParallel> <!-- we can't run 2 cmake build at same time -->
     <CMakeProject>../CUE4Parse-Natives/</CMakeProject>
     <CMakeBuildDir>$(CMakeProject)builddir</CMakeBuildDir>
+    <!--
+      Native build failures are errors by default.
+
+      Upstream ignores the CMake configure exit code and prints "Continuing without it",
+      which produces a managed assembly that builds fine and then throws at run time as
+      soon as anything touches ACL, Oodle or the native texture paths. On CI that failure
+      surfaces as an unrelated test failure hours later, if at all.
+
+      Set CUE4ParseAllowNativeBuildFailure=true to restore the upstream warn-and-continue
+      behaviour. Only do that on machines that genuinely cannot build the natives, and
+      expect the features above to be unavailable.
+    -->
+    <CUE4ParseAllowNativeBuildFailure Condition="'$(CUE4ParseAllowNativeBuildFailure)' == ''">false</CUE4ParseAllowNativeBuildFailure>
   </PropertyGroup>
 
   <Target Name="Build-Natives" BeforeTargets="BeforeBuild" AfterTargets="AfterBuild" Condition="'$(CUE4PARSE_SKIP_NATIVE)' != 'true' and '$(CUE4PARSE_SKIP_NATIVE)' != '1'">
@@ -57,7 +70,12 @@
       <Output TaskParameter="ConsoleOutput" PropertyName="OutputOfExec" />
       <Output TaskParameter="ExitCode" PropertyName="CMakeExitCode" />
     </Exec>
-    <Message Condition=" '$(CMakeExitCode)' != '0' " Importance="high" Text="CUE4Parse-Natives build failed. Continuing without it. ERROR: '$(OutputOfExec)'" />
+    <Error Condition=" '$(CMakeExitCode)' != '0' and '$(CUE4ParseAllowNativeBuildFailure)' != 'true' "
+           Code="CUE4PARSE001"
+           Text="CUE4Parse-Natives build failed (cmake exit code $(CMakeExitCode)). ACL decompression, Oodle and the native texture paths would be unavailable at run time. Set CUE4ParseAllowNativeBuildFailure=true to downgrade this to a warning. CMake output:%0A$(OutputOfExec)" />
+    <Warning Condition=" '$(CMakeExitCode)' != '0' and '$(CUE4ParseAllowNativeBuildFailure)' == 'true' "
+             Code="CUE4PARSE001"
+             Text="CUE4Parse-Natives build failed (cmake exit code $(CMakeExitCode)); continuing because CUE4ParseAllowNativeBuildFailure=true. CMake output:%0A$(OutputOfExec)" />
     <ItemGroup Condition=" '$(CMakeExitCode)' == '0' ">
       <Content Include="..\CUE4Parse-Natives\bin\$(Configuration)\CUE4Parse-Natives.dll" Condition=" '$(OS)' == 'Windows_NT' ">
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
