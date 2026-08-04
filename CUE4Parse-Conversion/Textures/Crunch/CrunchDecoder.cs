@@ -11,7 +11,15 @@ internal static unsafe class CrunchDecoder
     private const int MinHeaderSize = 0x4B;
     private const ushort CrnMagic = 0x4878; // "Hx", stored big-endian
 
-    static CrunchDecoder() => TextureNativeLibrary.Prepare("crunch.dll");
+    // Prepared on first native use rather than in a static constructor, so that the managed
+    // header validation above -- including the uncompressed-mip fast path -- keeps working
+    // wherever the native payload cannot load, and so failures surface as the real exception
+    // instead of an opaque TypeInitializationException. Lazy<T> caches the failure.
+    private static readonly Lazy<bool> Crunch = new(() =>
+    {
+        TextureNativeLibrary.Prepare("crunch.dll");
+        return true;
+    });
 
     [DllImport("crunch", EntryPoint = "crnd_unpack_begin")]
     private static extern void* UnpackBegin(byte* data, uint dataSize);
@@ -64,6 +72,7 @@ internal static unsafe class CrunchDecoder
             if (offset < 0 || count <= 0 || offset > source.Length - count)
                 throw new ArgumentOutOfRangeException(nameof(count));
 
+            _ = Crunch.Value;
             fixed (byte* sourcePtr = source)
             {
                 _handle = UnpackBegin(sourcePtr + offset, (uint) count);

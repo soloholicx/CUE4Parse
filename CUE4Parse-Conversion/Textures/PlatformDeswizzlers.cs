@@ -5,10 +5,15 @@ namespace CUE4Parse_Conversion.Textures;
 
 public static class PlatformDeswizzlers
 {
-    static PlatformDeswizzlers()
+    // Prepared on first use rather than in a static constructor: only the Switch block-linear path
+    // needs tegra_swizzle, while DeswizzlePS5 and DeswizzleXBPS4 are pure managed code. Preparing
+    // eagerly made the whole type unusable wherever the native payload cannot load, taking those
+    // two managed deswizzlers with it. Lazy<T> caches the failure, so retries stay cheap.
+    private static readonly Lazy<bool> TegraSwizzle = new(() =>
     {
         TextureNativeLibrary.Prepare("tegra_swizzle_x64.dll");
-    }
+        return true;
+    });
 
     [DllImport("tegra_swizzle_x64", EntryPoint = "deswizzle_block_linear")]
     private static extern unsafe void DeswizzleBlockLinearX64(ulong width, ulong height, ulong depth, byte* source, ulong sourceLength, byte[] destination, ulong destinationLength, ulong blockHeight, ulong bytesPerPixel);
@@ -79,6 +84,8 @@ public static class PlatformDeswizzlers
 
     private static unsafe byte[] DeswizzleBlockLinear(int width, int height, int depth, FPixelFormatInfo formatInfo, int blockHeight, byte[] data)
     {
+        _ = TegraSwizzle.Value;
+
         width = formatInfo.GetBlockCountForWidth(width);
         height = formatInfo.GetBlockCountForHeight(height);
         depth = formatInfo.GetBlockCountForDepth(depth);
