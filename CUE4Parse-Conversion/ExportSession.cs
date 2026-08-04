@@ -161,7 +161,10 @@ public sealed class ExportSession(Action<StreamingLevelFilterArgs, CancellationT
         var fullPath = Path.Combine(BaseDirectory.FullName, savePath) + nameSuffix + '.' + ext.ToLower();
         var dir = Path.GetDirectoryName(fullPath) ?? throw new InvalidOperationException($"Cannot determine directory for path: {fullPath}");
         Directory.CreateDirectory(dir);
-        return fullPath.Replace('/', '\\');
+        // UE virtual paths use '/', so normalise to whatever this platform's separator is.
+        // Hardcoding '\\' produced paths like "/Users/x/out/Game\Meshes\SK_Foo.psk" off Windows,
+        // where the backslashes are ordinary filename characters rather than separators.
+        return fullPath.Replace('/', Path.DirectorySeparatorChar);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
