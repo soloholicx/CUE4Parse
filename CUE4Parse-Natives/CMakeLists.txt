@@ -69,9 +69,14 @@ if (MSVC)
             DESTINATION "${PROJECT_SOURCE_DIR}/bin/Debug/" OPTIONAL) 
 endif()
 
+# A SHARED library is a RUNTIME artifact only on Windows (.dll). On macOS and Linux
+# it is a LIBRARY artifact (.dylib/.so), so a RUNTIME-only destination silently
+# installs nothing there -- install_manifest.txt comes out empty.
 install(TARGETS CUE4Parse-Natives
         CONFIGURATIONS Debug
-        RUNTIME DESTINATION "${PROJECT_SOURCE_DIR}/bin/Debug/")
+        RUNTIME DESTINATION "${PROJECT_SOURCE_DIR}/bin/Debug/"
+        LIBRARY DESTINATION "${PROJECT_SOURCE_DIR}/bin/Debug/")
 install(TARGETS CUE4Parse-Natives
         CONFIGURATIONS Release
-        RUNTIME DESTINATION "${PROJECT_SOURCE_DIR}/bin/Release/")
+        RUNTIME DESTINATION "${PROJECT_SOURCE_DIR}/bin/Release/"
+        LIBRARY DESTINATION "${PROJECT_SOURCE_DIR}/bin/Release/")
