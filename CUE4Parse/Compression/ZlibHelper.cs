@@ -25,6 +25,17 @@ public static class ZlibHelper
     public static Zlibng? Instance { get; private set; }
     public static string DllName => OperatingSystem.IsLinux() ? DLL_NAME_LINUX : DLL_NAME;
 
+    /// <summary>
+    /// Whether Zlib-ng.NET publishes a native binary usable on the current platform.
+    /// <para>
+    /// The 1.0.0 release carries only <c>zlib-ng2.dll</c> (Windows) and <c>libz-ng.so</c> (Linux);
+    /// there is no macOS dylib. Without this gate the fallback branch hands macOS the Windows URL,
+    /// so the process downloads a PE it can never <c>dlopen</c>.
+    /// </para>
+    /// <para>Zlib always has a managed path, so this only skips an optimisation.</para>
+    /// </summary>
+    public static bool IsNativeDownloadSupported => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+
     public static void Initialize(string? path = null)
         => InitializeAsync(path).GetAwaiter().GetResult();
 
@@ -35,7 +46,10 @@ public static class ZlibHelper
         var dllPath = Path.GetFullPath(string.IsNullOrWhiteSpace(path) ? DllName : path);
         if (!await DownloadDllAsync(dllPath, null, cancellationToken).ConfigureAwait(false))
         {
-            Log.Warning("Zlib decompression failed: unable to download zlib-ng dll");
+            if (IsNativeDownloadSupported)
+                Log.Warning("Zlib decompression failed: unable to download zlib-ng dll");
+            else
+                Log.Information("No native zlib-ng build exists for this platform; falling back to the managed zlib path");
             return;
         }
 
@@ -83,6 +97,14 @@ public static class ZlibHelper
     {
         var dllPath = string.IsNullOrWhiteSpace(path) ? DllName : path;
         if (File.Exists(dllPath)) return true;
+
+        if (!IsNativeDownloadSupported && string.IsNullOrWhiteSpace(url))
+        {
+            // Never fetch a binary built for another OS. An explicit url still wins, so a caller
+            // that has its own macOS build of zlib-ng can point at it.
+            Log.Information("Skipping native Zlib-ng download: no build is published for this platform");
+            return false;
+        }
 
         var resolvedUrl = ResolveDownloadUrl(url);
         try

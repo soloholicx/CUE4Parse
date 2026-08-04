@@ -28,6 +28,21 @@ public static class OodleHelper
     private const string WINDOWS_ZIP = "clang-cl-x64-release.zip";
     private const string LINUX_ZIP = "gcc-x64-release.zip";
 
+    /// <summary>
+    /// Whether OodleUE publishes a native binary usable on the current platform.
+    /// <para>
+    /// The release carries Windows (<c>clang-cl-*</c>, <c>msvc-*</c>) and Linux (<c>gcc-*</c>) builds.
+    /// Its <c>clang-arm64</c> asset is Linux aarch64 ELF, not macOS — there is no macOS build at all.
+    /// Without this gate the <see langword="else"/> branch below hands macOS the Windows zip, so the
+    /// process downloads a PE it can never <c>dlopen</c>.
+    /// </para>
+    /// <para>
+    /// This is not a loss of capability: <see cref="Compression"/> registers the managed
+    /// <c>OodleDecompressor</c> by default, and native Oodle only ever <em>replaces</em> it.
+    /// </para>
+    /// </summary>
+    public static bool IsNativeDownloadSupported => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+
     public static string OodleFileName => OperatingSystem.IsLinux() ? OODLE_NAME_LINUX : OODLE_NAME_CURRENT;
     public static Oodle? Instance { get; private set; }
 
@@ -52,7 +67,10 @@ public static class OodleHelper
             return;
         }
 
-        Log.Warning("Oodle decompression failed: unable to download oodle dll");
+        if (IsNativeDownloadSupported)
+            Log.Warning("Oodle decompression failed: unable to download oodle dll");
+        else
+            Log.Information("No native Oodle build exists for this platform; falling back to the managed Oodle decompressor");
     }
 
     public static void Initialize(Oodle instance)
@@ -110,6 +128,14 @@ public static class OodleHelper
 
     public static async Task<bool> DownloadOodleDllFromOodleUEAsync(HttpClient client, string path, CancellationToken cancellationToken = default)
     {
+        if (!IsNativeDownloadSupported)
+        {
+            // Never fetch a binary built for another OS: the else branch below is Windows-only,
+            // so on macOS this used to download a PE that can never be loaded.
+            Log.Information("Skipping native Oodle download: OodleUE publishes no build for this platform");
+            return false;
+        }
+
         (string? url, string? entryName) = OperatingSystem.IsLinux()
             ? ($"{RELEASE_URL}/{LINUX_ZIP}", $"lib/{OODLE_NAME_LINUX}")
             : ($"{RELEASE_URL}/{WINDOWS_ZIP}", $"bin/{OODLE_NAME_CURRENT}");
