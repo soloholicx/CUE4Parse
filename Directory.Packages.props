@@ -1,9 +1,18 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Lets a PackageVersion below also pin a transitively-resolved package, which is how the
+         Microsoft.Bcl.Memory advisory is addressed without waiting on an upstream dependency. -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="AssetRipper.TextureDecoder" Version="2.6.2" />
+    <!-- Transitive pin, not a direct dependency: Fmod5Sharp -> IndexRange -> Microsoft.Bcl.Memory
+         resolves to 9.0.0, which carries GHSA-73j8-2gch-69rq (High, CVSS 7.5 — denial of service
+         on malformed Base64Url input). CUE4Parse parses untrusted archives, so a High advisory in
+         the resolved graph is not acceptable. 10.0.4 is the fixed release on the 10.x line and
+         matches the net10.0 target. Remove once Fmod5Sharp/IndexRange ship a fixed range. -->
+    <PackageVersion Include="Microsoft.Bcl.Memory" Version="10.0.4" />
     <PackageVersion Include="Blake3" Version="2.2.1" />
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.6.2" />
     <PackageVersion Include="FixedMathSharp" Version="4.0.1" />
