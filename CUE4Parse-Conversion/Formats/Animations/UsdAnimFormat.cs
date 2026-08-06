@@ -52,7 +52,12 @@ public class UsdAnimFormat : IAnimExportFormat
                         time >= sequence.StartPos + sequence.AnimEndTime ||
                         sequence.OriginalSequence.FindTrackForBoneIndex(b) < 0) continue;
 
-                    var localFrame = (time - sequence.StartPos) * (sequence.NumFrames / sequence.AnimEndTime);
+                    // fps is derived from NumFrames / AnimEndTime and totalFrames multiplies it
+                    // back out, so the round trip through float can yield one frame more than
+                    // the sequence actually has keys for. Sampling that phantom frame reads past
+                    // the end of the key arrays; clamp to the last real frame instead.
+                    var localFrame = MathF.Min((time - sequence.StartPos) * (sequence.NumFrames / sequence.AnimEndTime),
+                                               sequence.NumFrames - 1);
                     sequence.Tracks[b].GetBoneTransform(localFrame, sequence.NumFrames, ref quat, ref pos, ref scale);
                     break;
                 }

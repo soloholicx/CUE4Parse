@@ -97,6 +97,17 @@ namespace CUE4Parse_Conversion.Writers.ActorX.Structs.Animations
                 var position = frame / frameCount * keyCount;
                 x = position.FloorToInt();
                 f = position - x;
+
+                // A caller that samples at frame == frameCount lands one past the last key.
+                // y is already clamped below, so leaving x unclamped turns a caller's
+                // rounding error into an IndexOutOfRangeException at KeyQuat[x] instead of
+                // the last key. Clamp both ends and hold the final pose.
+                if (x >= keyCount)
+                {
+                    x = keyCount - 1;
+                    f = 0.0f;
+                }
+
                 y = x + 1;
                 if (y >= keyCount)
                 {
