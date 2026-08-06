@@ -201,7 +201,11 @@ public class StaticMeshDto : MeshDto<MeshVertex>
         SetLodSuffixes();
     }
 
-    public StaticMeshDto(USplineMeshComponent spline, EMeshQuality quality = EMeshQuality.All) : this(spline.GetStaticMesh().Load<UStaticMesh>() ?? throw new ArgumentNullException(nameof(spline), "Spline mesh has no static mesh"), quality, ENaniteMeshFormat.NoNanite, spline)
+    // A spline mesh component with no mesh assigned is not a malformed argument, it is a
+    // blueprint template whose mesh gets set per instance at run time — there is simply
+    // nothing to export. NotSupportedException says that; ArgumentNullException reads like
+    // a caller bug and lands such components in the failure bucket of a batch report.
+    public StaticMeshDto(USplineMeshComponent spline, EMeshQuality quality = EMeshQuality.All) : this(spline.GetStaticMesh().Load<UStaticMesh>() ?? throw new NotSupportedException($"'{spline.Name}' is a spline mesh component with no static mesh assigned; blueprint templates set theirs at run time and hold no geometry"), quality, ENaniteMeshFormat.NoNanite, spline)
     {
 
     }
