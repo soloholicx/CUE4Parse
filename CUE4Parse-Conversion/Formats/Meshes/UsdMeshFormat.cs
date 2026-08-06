@@ -278,6 +278,17 @@ public class UsdMeshFormat : IMeshExportFormat
             lodPrim.AddPrimvar("float[]", "primvars:displayOpacity", UsdValue.Array(opacities), "vertex");
         }
 
+        if (meshLod.Sections.Length > 0)
+        {
+            // The family type lives on the *parent* imageable prim as
+            // `subsetFamily:<familyName>:familyType`, not on the subsets — putting it on the
+            // GeomSubset looks right in the text but leaves the family `unrestricted`, which
+            // usdchecker rejects for materialBind. Mesh sections are disjoint face ranges, so
+            // `nonOverlapping` is the strongest claim true by construction; `partition` would
+            // also assert every face is covered, which sections do not guarantee.
+            lodPrim.Add(UsdAttribute.Uniform("token", "subsetFamily:materialBind:familyType", "nonOverlapping"));
+        }
+
         for (var i = 0; i < meshLod.Sections.Length; i++)
         {
             var subset = UsdPrim.Def("GeomSubset", $"Section_{i}");

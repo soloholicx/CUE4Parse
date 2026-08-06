@@ -111,7 +111,11 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
 
         var primvar = UsdPrim.Def("Shader", "Primvar");
         primvar.Add(UsdAttribute.Uniform("token", "info:id", UsdValue.Token("UsdPrimvarReader_float2")));
-        primvar.Add(new UsdAttribute("token", "inputs:varname", UsdValue.Token("st")));
+        // UsdPrimvarReader_*.inputs:varname is declared `string` in the shader definition
+        // registry (it was `token` before USD 20.11). Writing the old type makes
+        // usdchecker report ShaderSdrCompliance.MismatchedPropertyType, and a consumer
+        // that resolves the input through Sdr rather than by name loses the UV binding.
+        primvar.Add(new UsdAttribute("string", "inputs:varname", UsdValue.String("st")));
         primvar.Add(new UsdAttribute("float2", "outputs:result", UsdValue.Declared));
 
         matPrim.Add(shader);
