@@ -11,6 +11,19 @@ public sealed class TextureExporter(UTexture texture) : ExporterBase(texture)
 
         var files = new List<ExportFile>();
         var all = Session.Options.ExportAllTextureMips;
+
+        // Render targets and media textures carry no baked pixels — the engine fills them at
+        // run time, so the package holds a PlatformData with zero mips and no virtual texture.
+        // Falling through would decode mip -1 and report "Failed to decode texture mip -1",
+        // which reads like a corrupt asset. Say what is actually true instead, and use
+        // NotSupportedException so callers can tell "nothing to export here" apart from
+        // "export went wrong".
+        if (!HasPixelData())
+        {
+            throw new NotSupportedException(
+                $"'{texture.ExportType}' has no pixel data in the package (0 mips, no virtual texture); " +
+                "render targets and media textures are filled at run time and cannot be exported");
+        }
         if (all)
         {
             if (texture.PlatformData is { FirstMipToSerialize: >= 0, VTData: { } vt } && vt.IsInitialized())
@@ -38,6 +51,14 @@ public sealed class TextureExporter(UTexture texture) : ExporterBase(texture)
         }
 
         return files;
+
+        bool HasPixelData()
+        {
+            var platformData = texture.PlatformData;
+            if (platformData is null) return false;
+            if (platformData is { VTData: { } vt } && vt.IsInitialized()) return true;
+            return platformData.Mips is { Length: > 0 };
+        }
 
         void AddMip(int index)
         {
