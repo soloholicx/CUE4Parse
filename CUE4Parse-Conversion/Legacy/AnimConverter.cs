@@ -301,10 +301,16 @@ namespace CUE4Parse_Conversion.Animations
             for (var frameIndex = 0; frameIndex < additivePoses.Length; frameIndex++)
             {
                 var addPose = additivePoses[frameIndex];
+                // Only ABPT_AnimScaled produces a pose per frame; every other base pose type
+                // is built by LoadAsPoses/LoadRestAsPoses with refFrameIndex already applied
+                // and yields exactly one pose. Indexing that single-element array by
+                // refFrameIndex applies the frame twice and reads out of bounds as soon as the
+                // index is non-zero — which is why this only shows up on the minority of
+                // additive animations that do not base on frame 0.
                 var refPose = (FCompactPose)referencePoses[refPoseType switch
                 {
                     EAdditiveBasePoseType.ABPT_AnimScaled => frameIndex % maxRefPosFrame,
-                    _ => refFrameIndex
+                    _ => 0
                 }].Clone();
 
                 switch (animSeq.OriginalSequence.AdditiveAnimType)
