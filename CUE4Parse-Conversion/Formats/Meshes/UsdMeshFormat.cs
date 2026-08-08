@@ -24,12 +24,12 @@ public class UsdMeshFormat : IMeshExportFormat
         var sockets = CreateSockets(dto.Sockets, options.SocketFormat);
         if (sockets is not null) root.Add(sockets);
 
-        var materials = CreateMaterials(dto.Materials, materialPaths);
+        var materials = CreateMaterials(dto.Materials, materialPaths, out var materialsBySlot);
         if (materials is not null) root.Add(materials);
 
         foreach (var lod in dto.LODs)
         {
-            var lodPrim = CreateLod(lod, lod._suffix, materials);
+            var lodPrim = CreateLod(lod, lod._suffix, materialsBySlot);
             lodPrim.Add(new UsdRelationship("skel:skeleton", root.Children[0]));
             if (options.ExportMorphTargets && dto.MorphTargets is { Length: > 0 } morphTargets)
             {
@@ -51,11 +51,11 @@ public class UsdMeshFormat : IMeshExportFormat
         var results = new List<ExportFile>();
 
         var sockets = CreateSockets(dto.Sockets, options.SocketFormat);
-        var materials = CreateMaterials(dto.Materials, materialPaths);
+        var materials = CreateMaterials(dto.Materials, materialPaths, out var materialsBySlot);
 
         foreach (var lod in dto.LODs)
         {
-            var root = CreateLod(lod, lod._suffix, materials);
+            var root = CreateLod(lod, lod._suffix, materialsBySlot);
             if (sockets is not null) root.Add(sockets);
             if (materials is not null) root.Add(materials);
 
@@ -108,16 +108,34 @@ public class UsdMeshFormat : IMeshExportFormat
         }
         return scope;
     }
-    private UsdPrim? CreateMaterials(MeshMaterialDto[] materials, IReadOnlyDictionary<string, string>? materialPaths)
+    /// <summary>
+    /// Builds the <c>Materials</c> scope and, alongside it, a lookup from UE material slot index
+    /// to the prim that slot resolves to.
+    /// </summary>
+    /// <remarks>
+    /// The lookup is the point of this. Slots that share a name collapse onto one prim, so the
+    /// scope's child list is shorter than the slot list and its positions no longer correspond to
+    /// slot indices. Binding a section by indexing the children with <c>section.MaterialIndex</c>
+    /// therefore either reaches past the end — the section gets no binding at all and its faces
+    /// render untextured — or lands on whichever material happens to sit at that position, which
+    /// is a different material than the one UE assigned. Both are silent.
+    /// </remarks>
+    private UsdPrim? CreateMaterials(MeshMaterialDto[] materials, IReadOnlyDictionary<string, string>? materialPaths, out UsdPrim?[] bySlot)
     {
+        bySlot = [];
         if (materials is not { Length: > 0 }) return null;
 
-        var seen = new HashSet<string>();
+        bySlot = new UsdPrim?[materials.Length];
+        var byName = new Dictionary<string, UsdPrim>();
         var scope = UsdPrim.Def("Scope", "Materials");
-        foreach (var material in materials)
+        for (var slot = 0; slot < materials.Length; slot++)
         {
-            var name = material.SlotName;
-            if (!seen.Add(name)) continue;
+            var name = materials[slot].SlotName;
+            if (byName.TryGetValue(name, out var existing))
+            {
+                bySlot[slot] = existing;
+                continue;
+            }
 
             var materialPrim = UsdPrim.Def("Material", name);
             if (materialPaths?.TryGetValue(name, out var path) == true)
@@ -125,6 +143,8 @@ public class UsdMeshFormat : IMeshExportFormat
                 materialPrim.SetReference(new UsdReferenceList([new UsdReference(path)]));
             }
             scope.Add(materialPrim);
+            byName[name] = materialPrim;
+            bySlot[slot] = materialPrim;
         }
         return scope;
     }
@@ -176,10 +196,10 @@ public class UsdMeshFormat : IMeshExportFormat
         meshPrim.Add(new UsdRelationship("skel:blendShapeTargets", blendShapeTargetPrims.ToArray()));
     }
 
-    private UsdPrim CreateLod(MeshLodDto<MeshVertex> meshLod, string? suffix = null, UsdPrim? materials = null) => CreateLod<MeshVertex>(meshLod, suffix, materials);
-    private UsdPrim CreateLod(MeshLodDto<SkinnedMeshVertex> meshLod, string? suffix = null, UsdPrim? materials = null)
+    private UsdPrim CreateLod(MeshLodDto<MeshVertex> meshLod, string? suffix = null, UsdPrim?[]? materialsBySlot = null) => CreateLod<MeshVertex>(meshLod, suffix, materialsBySlot);
+    private UsdPrim CreateLod(MeshLodDto<SkinnedMeshVertex> meshLod, string? suffix = null, UsdPrim?[]? materialsBySlot = null)
     {
-        var lodPrim = CreateLod<SkinnedMeshVertex>(meshLod, suffix, materials);
+        var lodPrim = CreateLod<SkinnedMeshVertex>(meshLod, suffix, materialsBySlot);
         lodPrim.AddMetadata("prepend apiSchemas", UsdValue.Array(UsdValue.Token("SkelBindingAPI")));
 
         var elementSize = meshLod.Vertices.Max(v => v.Influences.Length);
@@ -209,7 +229,7 @@ public class UsdMeshFormat : IMeshExportFormat
 
         return lodPrim;
     }
-    private UsdPrim CreateLod<TVertex>(MeshLodDto<TVertex> meshLod, string? suffix = null, UsdPrim? materials = null) where TVertex : struct, IMeshVertex
+    private UsdPrim CreateLod<TVertex>(MeshLodDto<TVertex> meshLod, string? suffix = null, UsdPrim?[]? materialsBySlot = null) where TVertex : struct, IMeshVertex
     {
         var lodPrim = UsdPrim.Def("Mesh", $"{meshLod.Owner.Name}{suffix}");
         lodPrim.Add(UsdAttribute.Uniform("token", "subdivisionScheme", "none"));
@@ -300,10 +320,12 @@ public class UsdMeshFormat : IMeshExportFormat
             subset.Add(UsdAttribute.CustomUniform("int", "unrealMaterialIndex", section.MaterialIndex));
             subset.Add(UsdAttribute.CustomUniform("bool", "unrealCastShadow", section.CastShadow));
 
-            if (materials is not null && section.MaterialIndex >= 0 && section.MaterialIndex < materials.Children.Count)
+            // 按槽位查，不是按去重后的位置查——见 CreateMaterials 的注释。
+            if (materialsBySlot is not null && section.MaterialIndex >= 0 && section.MaterialIndex < materialsBySlot.Length
+                && materialsBySlot[section.MaterialIndex] is { } boundMaterial)
             {
                 subset.AddMetadata("prepend apiSchemas", UsdValue.Array(UsdValue.Token("MaterialBindingAPI")));
-                subset.Add(new UsdRelationship("material:binding", materials.Children[section.MaterialIndex]));
+                subset.Add(new UsdRelationship("material:binding", boundMaterial));
             }
             lodPrim.Add(subset);
         }
