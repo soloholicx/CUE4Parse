@@ -1,3 +1,5 @@
+using CUE4Parse_Conversion.Textures;
+using CUE4Parse_Conversion.Options;
 ﻿using CUE4Parse_Conversion.Exporters;
 using CUE4Parse_Conversion.Writers.USD;
 using CUE4Parse.UE4.Assets.Exports.Material;
@@ -11,7 +13,7 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
 {
     public string DisplayName => "USD Material (.usda)";
 
-    public ExportFile Build(string objectName, CMaterialParams2 parameters, string packageDirectory = "")
+    public ExportFile Build(string objectName, ExportOptions options, CMaterialParams2 parameters, string packageDirectory = "")
     {
         var matPrim = UsdPrim.Def("Material", objectName);
         var matName = matPrim.Name;
@@ -22,8 +24,9 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
         shader.Add(UsdAttribute.Uniform("token", "info:id", UsdValue.Token("UsdPreviewSurface")));
         shader.Add(UsdAttribute.Uniform("int", "inputs:useSpecularWorkflow", UsdValue.Int(0)));
 
-        var hasDiffuseTexture = TryResolveTexture(parameters, [..CMaterialParams2.Diffuse[0], CMaterialParams2.FallbackDiffuse], packageDirectory, out var diffusePath);
+        var hasDiffuseTexture = TryResolveTexture(parameters, options, [..CMaterialParams2.Diffuse[0], CMaterialParams2.FallbackDiffuse], packageDirectory, out var diffusePath);
         var hasDiffuseTint = parameters.TryGetLinearColor(out var diffuseColor, CMaterialParams2.DiffuseColors[0]);
+        var wroteOpacity = false;
 
         if (hasDiffuseTexture)
         {
@@ -46,6 +49,7 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
                 }
                 else alphaSource = "Diffuse";
                 shader.Add(new UsdAttribute("float", "inputs:opacity.connect", UsdValue.Path($"/{matName}/{alphaSource}.outputs:a")));
+                wroteOpacity = true;
 
                 if (parameters.BlendMode == EBlendMode.BLEND_Masked)
                 {
@@ -56,9 +60,27 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
         else if (hasDiffuseTint)
         {
             shader.Add(new UsdAttribute("color3f", "inputs:diffuseColor", UsdValue.Tuple(diffuseColor.R, diffuseColor.G, diffuseColor.B)));
+
+            // The blend mode was only ever consulted on the textured path above, so a material
+            // carrying its colour as a constant came out fully opaque no matter what UE said.
+            // The alpha is right there in the LinearColor just read: a panel authored at A=0.25
+            // was exported as a solid wall.
+            if (parameters.BlendMode != EBlendMode.BLEND_Opaque)
+            {
+                shader.Add(new UsdAttribute("float", "inputs:opacity", UsdValue.Float(diffuseColor.A)));
+                wroteOpacity = true;
+
+                // Masked wants a cutoff rather than a blend. Against a constant opacity this only
+                // decides between fully present and fully gone, which is what UE does when the
+                // mask itself is constant.
+                if (parameters.BlendMode == EBlendMode.BLEND_Masked)
+                {
+                    shader.Add(new UsdAttribute("float", "inputs:opacityThreshold", UsdValue.Float(0.333f)));
+                }
+            }
         }
 
-        if (TryResolveTexture(parameters, [..CMaterialParams2.Normals[0], CMaterialParams2.FallbackNormals], packageDirectory, out var normalPath))
+        if (TryResolveTexture(parameters, options, [..CMaterialParams2.Normals[0], CMaterialParams2.FallbackNormals], packageDirectory, out var normalPath))
         {
             var uvTex = MakeUvTexture("Normal", normalPath, matName, "raw");
             uvTex.Add(new UsdAttribute("float4", "inputs:bias", UsdValue.Tuple(-1f, -1f, -1f, -1f)));
@@ -68,7 +90,7 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
             shader.Add(new UsdAttribute("normal3f", "inputs:normal.connect", UsdValue.Path($"/{matName}/Normal.outputs:rgb")));
         }
 
-        if (TryResolveTexture(parameters, [..CMaterialParams2.SpecularMasks[0], CMaterialParams2.FallbackSpecularMasks], packageDirectory, out var specPath))
+        if (TryResolveTexture(parameters, options, [..CMaterialParams2.SpecularMasks[0], CMaterialParams2.FallbackSpecularMasks], packageDirectory, out var specPath))
         {
             var uvTex = MakeUvTexture("Specular", specPath, matName, "raw", true);
             matPrim.Add(uvTex);
@@ -90,7 +112,7 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
             }
         }
 
-        if (TryResolveTexture(parameters, CMaterialParams2.Emissive[0], packageDirectory, out var emissivePath))
+        if (TryResolveTexture(parameters, options, CMaterialParams2.Emissive[0], packageDirectory, out var emissivePath))
         {
             var uvTex = MakeUvTexture("Emissive", emissivePath, matName, "sRGB");
             if (parameters.TryGetLinearColor(out var emissiveColor, CMaterialParams2.EmissiveColors[0]))
@@ -102,7 +124,11 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
             shader.Add(new UsdAttribute("color3f", "inputs:emissiveColor.connect", UsdValue.Path($"/{matName}/Emissive.outputs:rgb")));
         }
 
-        if (!hasDiffuseTexture && parameters.IsTranslucent)
+        // Last resort for a translucent material that gave us nothing to derive alpha from.
+        // Guarded: without the guard this appends a second inputs:opacity next to the one the
+        // blend-mode branches already wrote, and a prim with the same attribute twice is not
+        // something a consumer has to make sense of.
+        if (!hasDiffuseTexture && !wroteOpacity && parameters.IsTranslucent)
         {
             shader.Add(new UsdAttribute("float", "inputs:opacity", UsdValue.Float(0.5f)));
         }
@@ -124,11 +150,16 @@ public sealed class UsdMaterialFormat : IMaterialExportFormat
         return new ExportFile("usda", new UsdStage(matPrim).SerializeToBinary());
     }
 
-    private bool TryResolveTexture(CMaterialParams2 parameters, string[] names, string packageDirectory, out string path)
+    private bool TryResolveTexture(CMaterialParams2 parameters, ExportOptions options, string[] names, string packageDirectory, out string path)
     {
-        if (parameters.TryGetTexture2d(out var texture, names))
+        // A texture with no pixels in the package must not be referenced: that PNG is never
+        // written (TextureExporter throws NotSupportedException and the asset falls back to a
+        // property dump), so pointing at it leaves a dangling path no consumer can resolve.
+        // Render targets and media textures are the ones that land here.
+        if (parameters.TryGetTexture2d(out var texture, names) && TextureExporter.HasPixelData(texture))
         {
-            path = ExporterBase.Resolve(texture, packageDirectory, "png"); // TODO: not only PNG?
+            var ext = TextureEncoder.ExtensionFor(texture.Format, options.TextureFormat, options.ExportHdrTexturesAsHdr);
+            path = ExporterBase.Resolve(texture, packageDirectory, ext);
             return true;
         }
         path = string.Empty;
