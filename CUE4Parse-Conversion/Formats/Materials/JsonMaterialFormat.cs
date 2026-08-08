@@ -1,3 +1,4 @@
+using CUE4Parse_Conversion.Options;
 ﻿using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -10,7 +11,7 @@ public sealed class JsonMaterialFormat : IMaterialExportFormat
 {
     public string DisplayName => "JSON";
 
-    public ExportFile Build(string objectName, CMaterialParams2 parameters, string packageDirectory = "")
+    public ExportFile Build(string objectName, ExportOptions options, CMaterialParams2 parameters, string packageDirectory = "")
     {
         var json = JsonConvert.SerializeObject(new MaterialJsonPayload
         {

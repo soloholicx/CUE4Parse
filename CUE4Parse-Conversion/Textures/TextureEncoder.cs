@@ -11,11 +11,32 @@ namespace CUE4Parse_Conversion.Textures;
 public static class TextureEncoder
 {
     public static byte[] Encode(this CTexture bitmap, ExportOptions options, out string ext) => bitmap.Encode(options.TextureFormat, options.ExportHdrTexturesAsHdr, out ext, options.TextureQuality);
+    /// <summary>The file extension a texture of this pixel format will be written with.</summary>
+    /// <remarks>
+    /// Anything that needs to *refer* to the file — a material writing an asset path, say — has to
+    /// arrive at the same answer as the encoder, and it has to do so without decoding. Hard-coding
+    /// one extension at the referring site produces paths that resolve only while the export
+    /// happens to use that format: switch the setting to TGA and every material in the export
+    /// points at a .png that was never written.
+    /// </remarks>
+    public static string ExtensionFor(EPixelFormat pixelFormat, ETextureFormat format, bool saveHdrAsHdr)
+    {
+        if (saveHdrAsHdr && PixelFormatUtils.IsHDR(pixelFormat)) return "hdr";
+        return format switch
+        {
+            ETextureFormat.Png => "png",
+            ETextureFormat.Jpeg => "jpg",
+            ETextureFormat.Webp => "webp",
+            ETextureFormat.Tga => "tga",
+            _ => throw new NotImplementedException("Unsupported texture format: " + format),
+        };
+    }
+
     public static byte[] Encode(this CTexture bitmap, ETextureFormat format, bool saveHdrAsHdr, out string ext, int quality = 100)
     {
-        if (saveHdrAsHdr && PixelFormatUtils.IsHDR(bitmap.PixelFormat))
+        ext = ExtensionFor(bitmap.PixelFormat, format, saveHdrAsHdr);
+        if (ext == "hdr")
         {
-            ext = "hdr";
             return bitmap.ToHdrBitmap();
         }
 
@@ -23,27 +44,23 @@ public static class TextureEncoder
         {
             case ETextureFormat.Png:
             {
-                ext = "png";
                 using var bmp = bitmap.ToSkBitmap();
                 using var data = bmp.Encode(SKEncodedImageFormat.Png, quality);
                 return data.ToArray();
             }
             case ETextureFormat.Jpeg:
             {
-                ext = "jpg";
                 using var bmp = bitmap.ToSkBitmap();
                 using var data = bmp.Encode(SKEncodedImageFormat.Jpeg, quality);
                 return data.ToArray();
             }
             case ETextureFormat.Webp:
             {
-                ext = "webp";
                 using var bmp = bitmap.ToSkBitmap();
                 using var data = bmp.Encode(SKEncodedImageFormat.Webp, quality);
                 return data.ToArray();
             }
             case ETextureFormat.Tga:
-                ext = "tga";
                 return EncodeTga(bitmap);
             default: throw new NotImplementedException("Unsupported texture format: " + format);
             //TODO: ETextureFormat.Dds

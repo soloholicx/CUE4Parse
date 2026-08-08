@@ -13,10 +13,10 @@ public sealed class MaterialExporter(UMaterialInterface material) : ExporterBase
         var parameters = new CMaterialParams2();
         material.GetParams(parameters, Session.Options.MaterialDepth);
 
-        var files = new List<ExportFile> { new JsonMaterialFormat().Build(ObjectName, parameters) };
+        var files = new List<ExportFile> { new JsonMaterialFormat().Build(ObjectName, Session.Options, parameters) };
         if (Session.Options.MeshFormat == EMeshFormat.USD)
         {
-            files.Add(new UsdMaterialFormat().Build(ObjectName, parameters, SaveDirectory));
+            files.Add(new UsdMaterialFormat().Build(ObjectName, Session.Options, parameters, SaveDirectory));
         }
 
         foreach (var texture in parameters.Textures.Values)

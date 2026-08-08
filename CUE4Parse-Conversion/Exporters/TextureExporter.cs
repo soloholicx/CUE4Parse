@@ -5,6 +5,22 @@ namespace CUE4Parse_Conversion.Exporters;
 
 public sealed class TextureExporter(UTexture texture) : ExporterBase(texture)
 {
+    /// <summary>Whether the package actually holds pixels for this texture.</summary>
+    /// <remarks>
+    /// Render targets and media textures are filled in at run time: the package carries a
+    /// PlatformData with zero mips and no virtual texture. Anything that wants to *refer* to a
+    /// texture file has to ask this first — the file will not exist, because exporting it throws
+    /// rather than writing an empty image, and a material pointing at a missing file is a
+    /// dangling reference no consumer can resolve.
+    /// </remarks>
+    public static bool HasPixelData(UTexture texture)
+    {
+        var platformData = texture.PlatformData;
+        if (platformData is null) return false;
+        if (platformData is { VTData: { } vt } && vt.IsInitialized()) return true;
+        return platformData.Mips is { Length: > 0 };
+    }
+
     protected override IReadOnlyList<ExportFile> BuildExportFiles(CancellationToken ct = default)
     {
         Log.Debug("Decoding texture for platform {Platform} as {Format}", Session.Options.TexturePlatform, Session.Options.TextureFormat);
@@ -18,7 +34,7 @@ public sealed class TextureExporter(UTexture texture) : ExporterBase(texture)
         // which reads like a corrupt asset. Say what is actually true instead, and use
         // NotSupportedException so callers can tell "nothing to export here" apart from
         // "export went wrong".
-        if (!HasPixelData())
+        if (!HasPixelData(texture))
         {
             throw new NotSupportedException(
                 $"'{texture.ExportType}' has no pixel data in the package (0 mips, no virtual texture); " +
@@ -51,14 +67,6 @@ public sealed class TextureExporter(UTexture texture) : ExporterBase(texture)
         }
 
         return files;
-
-        bool HasPixelData()
-        {
-            var platformData = texture.PlatformData;
-            if (platformData is null) return false;
-            if (platformData is { VTData: { } vt } && vt.IsInitialized()) return true;
-            return platformData.Mips is { Length: > 0 };
-        }
 
         void AddMip(int index)
         {
