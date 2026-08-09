@@ -60,8 +60,15 @@ public static class UsdaWriter
             Indent();
             _sb.Append(GetSpecifierText(prim.Specifier));
             _sb.Append(' ');
-            _sb.Append(prim.TypeName);
-            _sb.Append(' ');
+            // A prim that only carries a reference must stay *typeless* — spelling out a type
+            // overrides the referenced prim's own, so geometry attributes land on (say) an Xform
+            // and consumers import zero meshes without complaining. An empty type name is how
+            // that is written: `def "Name"`, with no double space.
+            if (prim.TypeName.Length > 0)
+            {
+                _sb.Append(prim.TypeName);
+                _sb.Append(' ');
+            }
             WriteQuotedString(prim.EffectiveName);
 
             var primMetadata = new List<UsdMetadata>(prim.Metadata);
@@ -258,10 +265,21 @@ public static class UsdaWriter
 
         private static string FormatReference(UsdReference reference)
         {
+            // A prim path in usda is always bracketed: `</Some/Prim>`. Emitting it bare produced
+            // `@file.usda@/Some/Prim`, which Pixar's parser rejects outright — the existing
+            // exports never hit it only because they reference whole layers with no prim path.
+            var primPath = string.IsNullOrWhiteSpace(reference.PrimPath)
+                ? null
+                : $"<{NormalizePath(reference.PrimPath!)}>";
+
+            // Internal reference — another prim in this same layer. Written as the path alone,
+            // with no asset field; the empty-asset spelling `@@</Path>` is a parse error rather
+            // than an equivalent form.
+            if (string.IsNullOrWhiteSpace(reference.AssetPath))
+                return primPath ?? "<>";
+
             var asset = '@' + EscapeAssetPath(reference.AssetPath) + '@';
-            return string.IsNullOrWhiteSpace(reference.PrimPath)
-                ? asset
-                : asset + NormalizePath(reference.PrimPath!);
+            return primPath is null ? asset : asset + primPath;
         }
 
         private void WriteValue(UsdValue value)
