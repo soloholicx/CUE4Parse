@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using CUE4Parse_Conversion.Dto;
+using CUE4Parse_Conversion.Formats.Animations;
+using CUE4Parse_Conversion.Writers.ActorX.Structs.Animations;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Writers.USD;
 using CUE4Parse.UE4.Assets.Exports.Animation;
@@ -17,6 +19,14 @@ public class UsdMeshFormat : IMeshExportFormat
     public string DisplayName => "USD Mesh (.usda)";
 
     public IReadOnlyList<ExportFile> BuildSkeletalMesh(string objectName, ExportOptions options, SkeletalMeshDto dto, IReadOnlyDictionary<string, string>? materialPaths = null)
+        => BuildSkeletalMesh(objectName, options, dto, materialPaths, null);
+
+    /// <param name="wrapMainLod">
+    /// Given the finished <c>SkelRoot</c> of the first LOD, returns the stage to write for it.
+    /// Lets <see cref="BuildSkeletalMeshWithAnimations"/> reuse this method's LOD, socket,
+    /// material and blend-shape handling instead of restating it.
+    /// </param>
+    private IReadOnlyList<ExportFile> BuildSkeletalMesh(string objectName, ExportOptions options, SkeletalMeshDto dto, IReadOnlyDictionary<string, string>? materialPaths, Func<UsdPrim, UsdStage>? wrapMainLod)
     {
         var results = new List<ExportFile>();
         var root = dto.ToSkelRoot();
@@ -27,7 +37,15 @@ public class UsdMeshFormat : IMeshExportFormat
         var materials = CreateMaterials(dto.Materials, materialPaths, out var materialsBySlot);
         if (materials is not null) root.Add(materials);
 
-        foreach (var lod in dto.LODs)
+        // With a wrapper, the main LOD goes last. Wrapping re-parents the SkelRoot, and prim
+        // paths are resolved by walking up to the root — a later LOD would then emit
+        // `skel:skeleton = </Rig/Mesh/Skeleton>` while its own stage root is the SkelRoot,
+        // i.e. a relationship pointing outside the stage. Ordering sidesteps that entirely.
+        var order = wrapMainLod is null || dto.LODs.Count <= 1
+            ? dto.LODs
+            : [.. dto.LODs.Skip(1), dto.LODs[0]];
+
+        foreach (var lod in order)
         {
             var lodPrim = CreateLod(lod, lod._suffix, materialsBySlot);
             lodPrim.Add(new UsdRelationship("skel:skeleton", root.Children[0]));
@@ -37,12 +55,68 @@ public class UsdMeshFormat : IMeshExportFormat
             }
             root.Add(lodPrim);
 
-            var stage = new UsdStage(root);
+            var stage = wrapMainLod is not null && ReferenceEquals(lod, dto.LODs[0])
+                ? wrapMainLod(root)
+                : new UsdStage(root);
             results.Add(new ExportFile("usda", stage.SerializeToBinary(), lod._suffix));
 
             root.Children.RemoveAt(root.Children.Count - 1);
         }
 
+        return results;
+    }
+
+    /// <summary>
+    /// Exports a skeletal mesh together with animations, as one stage per LOD, with the clips
+    /// on the main LOD.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the shape Unreal needs; <see cref="UsdSkelRig"/> documents why a mesh file plus
+    /// separate animation files cannot work there. Blender is happy either way, so the
+    /// per-asset exports remain the default and this is an explicit opt-in.
+    /// </para>
+    /// <para>
+    /// The caller supplies the pairing. Nothing in cooked data points from a skeleton back to
+    /// the meshes that use it, and the relationship is one-to-many in practice — one shared
+    /// skeleton in Thunder Tier One carries 1,142 animations across 100 meshes — so the exporter
+    /// has no way to infer it.
+    /// </para>
+    /// <para>
+    /// Every clip is sampled at the same rate, the fastest among them. One layer carries a
+    /// single <c>timeCodesPerSecond</c>, so the alternative is retiming already-sampled data,
+    /// which quantises each clip twice. Sampling straight onto the shared rate never
+    /// undersamples: the fastest clip keeps its own rate and the rest gain interpolated frames.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<ExportFile> BuildSkeletalMeshWithAnimations(
+        string objectName, ExportOptions options, SkeletalMeshDto dto,
+        IReadOnlyList<(string Name, CAnimSet AnimSet)> animations,
+        IReadOnlyDictionary<string, string>? materialPaths = null)
+    {
+        if (animations.Count == 0)
+            return BuildSkeletalMesh(objectName, options, dto, materialPaths);
+
+        var rate = animations.Max(a => UsdAnimFormat.NativeRate(a.AnimSet));
+        var sampled = animations
+            .Select(a => UsdAnimFormat.Sample(a.Name, a.AnimSet, rate))
+            .ToArray();
+
+        var results = new List<ExportFile>();
+        foreach (var file in BuildSkeletalMesh(objectName, options, dto, materialPaths, skelRoot =>
+        {
+            // Only the main LOD gets the clips. Repeating them per LOD would multiply the
+            // keyframe data by the LOD count for no gain — the animation is identical.
+            var rig = UsdSkelRig.Assemble(objectName, skelRoot, [.. sampled.Select(s => s.Animation)]);
+            var stage = new UsdStage(rig);
+            stage.AddMetadata("timeCodesPerSecond", (double) rate);
+            stage.AddMetadata("startTimeCode", 0.0);
+            stage.AddMetadata("endTimeCode", (double) (sampled.Max(s => s.TotalFrames) - 1));
+            return stage;
+        }))
+        {
+            results.Add(file);
+        }
         return results;
     }
 
